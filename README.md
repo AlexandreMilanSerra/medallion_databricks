@@ -7,9 +7,6 @@ as the semantic layer, an ML layer that flags unusual order lines (transaction a
 detection with MLflow), governance (tags, PII masking, lineage), data-quality gates
 between layers and a CI/CD pipeline around it.
 
-It is a port of [tpch_medallion](https://github.com/AlexandreMilanSerra/tpch_medallion) (dbt on Snowflake). The design is
-the same, but it is built with Databricks-native tools instead of dbt.
-
 ## Use case
 
 **Consumer:** sales and supply-chain managers.
