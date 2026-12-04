@@ -1,0 +1,21 @@
+[project]
+name = "medallion"
+version = "0.1.0"
+description = "TPC-H medallion pipeline on Databricks: shared transforms, metadata and quality checks"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Notebooks get spark, dbutils and display from the Databricks runtime, and import
+# the shared package after adding src/ to sys.path
+"notebooks/**" = ["F821", "E402", "I001"]

@@ -1,0 +1,9 @@
+# Local development and CI. The Databricks runtime already provides pyspark and pandas;
+# the ML notebooks install scikit-learn and mlflow themselves with %pip.
+pyspark==3.5.3
+pandas>=2.0
+numpy>=1.26
+scikit-learn>=1.4,<1.7
+mlflow-skinny>=2.16
+pytest>=8.0
+ruff>=0.6

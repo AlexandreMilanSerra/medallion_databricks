@@ -1,0 +1,39 @@
+name: CD
+
+# After a merge to main (or by hand): deploy the bundle to prod and run the job once.
+# The production environment requires a reviewer's approval before the job starts.
+# Afterwards the job runs on its own daily schedule, as the prod service principal.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  # Never two deployments at the same time; queue instead of cancelling
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_PROD_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_PROD_CLIENT_SECRET }}
+      DATABRICKS_BUNDLE_ENV: prod
+      # run_as in the prod target: the job runs as this service principal
+      BUNDLE_VAR_service_principal_id: ${{ secrets.DATABRICKS_PROD_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - name: Validate bundle
+        run: databricks bundle validate
+      - name: Deploy bundle to prod
+        run: databricks bundle deploy
+      - name: Run the pipeline in tpch_prod
+        run: databricks bundle run tpch_medallion

@@ -1,0 +1,135 @@
+# Unity Catalog metric view on the Gold star schema.
+# Databricks counterpart of the Snowflake semantic view sv_sales_fulfilment.
+# {catalog} is replaced by the run catalog when the view is created.
+version: 1.1
+comment: >
+  Sales and fulfilment metrics for sales and supply-chain managers. One source row
+  per order line, joined to the customer, supplier, part and date dimensions.
+
+source: {catalog}.gold.fct_order_lines
+
+joins:
+  - name: customer
+    source: {catalog}.gold.dim_customer
+    on: source.customer_id = customer.customer_id
+  - name: supplier
+    source: {catalog}.gold.dim_supplier
+    on: source.supplier_id = supplier.supplier_id
+  - name: part
+    source: {catalog}.gold.dim_part
+    on: source.part_id = part.part_id
+  - name: order_date
+    source: {catalog}.gold.dim_date
+    on: source.order_date = order_date.date_day
+
+dimensions:
+  # Customer
+  - name: customer_name
+    expr: customer.customer_name
+    display_name: Customer
+    synonyms: [client, buyer]
+  - name: market_segment
+    expr: customer.market_segment
+    display_name: Market segment
+    synonyms: [segment, customer segment]
+  - name: customer_region
+    expr: customer.region_name
+    display_name: Customer region
+    synonyms: [customer area, region]
+  - name: customer_nation
+    expr: customer.nation_name
+    display_name: Customer nation
+    synonyms: [customer country]
+
+  # Supplier
+  - name: supplier_name
+    expr: supplier.supplier_name
+    display_name: Supplier
+    synonyms: [vendor]
+  - name: supplier_region
+    expr: supplier.region_name
+    display_name: Supplier region
+  - name: supplier_nation
+    expr: supplier.nation_name
+    display_name: Supplier nation
+    synonyms: [supplier country]
+
+  # Part
+  - name: part_name
+    expr: part.part_name
+    display_name: Part
+    synonyms: [product]
+  - name: brand
+    expr: part.brand
+    display_name: Brand
+  - name: manufacturer
+    expr: part.manufacturer
+    display_name: Manufacturer
+  - name: part_type
+    expr: part.part_type
+    display_name: Part type
+
+  # Date
+  - name: order_day
+    expr: order_date.date_day
+    display_name: Order date
+  - name: order_month
+    expr: order_date.year_month
+    display_name: Order month
+    synonyms: [month]
+  - name: order_year
+    expr: order_date.year
+    display_name: Order year
+    synonyms: [year]
+
+  # Order line attributes
+  - name: order_status
+    expr: order_status
+    display_name: Order status
+  - name: order_priority
+    expr: order_priority
+    display_name: Order priority
+  - name: ship_mode
+    expr: ship_mode
+    display_name: Ship mode
+  - name: return_status
+    expr: return_status
+    display_name: Return status
+
+measures:
+  - name: total_revenue
+    expr: SUM(net_revenue)
+    display_name: Total revenue
+    comment: Extended price after discount.
+    synonyms: [revenue, sales, net sales]
+  - name: total_discount
+    expr: SUM(discount_amount)
+    display_name: Total discount
+    comment: Money given away in discounts.
+    synonyms: [discounts]
+  - name: total_gross_margin
+    expr: SUM(gross_margin)
+    display_name: Total gross margin
+    comment: Net revenue minus supply cost. A proxy, not accounting margin.
+    synonyms: [margin, profit]
+  - name: order_line_count
+    expr: COUNT(order_line_id)
+    display_name: Order lines
+    synonyms: [number of lines]
+  - name: order_count
+    expr: COUNT(DISTINCT order_id)
+    display_name: Orders
+    synonyms: [number of orders]
+  - name: late_line_count
+    expr: SUM(CASE WHEN is_late_delivery THEN 1 ELSE 0 END)
+    display_name: Late order lines
+    synonyms: [late deliveries]
+  - name: late_delivery_rate
+    expr: AVG(CASE WHEN is_late_delivery THEN 1 ELSE 0 END)
+    display_name: Late delivery rate
+    comment: Share of order lines received after the committed date.
+    synonyms: [late rate, percentage late]
+  - name: average_discount_rate
+    expr: AVG(discount_rate)
+    display_name: Average discount rate
+    synonyms: [average discount]

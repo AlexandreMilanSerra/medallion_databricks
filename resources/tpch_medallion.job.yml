@@ -1,0 +1,174 @@
+# The pipeline as one Lakeflow Job (Databricks Workflows). Every task is a notebook
+# on serverless compute (no cluster definition = serverless). Dependencies mirror
+# the data: setup → bronze → silver → silver checks → gold → gold checks →
+# metric view → validation set, and in parallel after the gold checks:
+# ML features → train → score → ML checks. A failing task skips everything downstream.
+
+resources:
+  jobs:
+    tpch_medallion:
+      name: tpch_medallion_${bundle.target}
+      description: >
+        TPC-H medallion pipeline: samples.tpch → bronze → silver → gold star schema →
+        metric view, with data-quality gates between layers.
+      tags:
+        project: tpch_medallion
+        environment: ${bundle.target}
+
+      schedule:
+        quartz_cron_expression: "0 0 6 * * ?" # every day at 06:00 UTC
+        timezone_id: UTC
+        pause_status: ${var.schedule_pause_status}
+
+      max_concurrent_runs: 1
+      timeout_seconds: 3600
+      queue:
+        enabled: true
+
+      email_notifications:
+        on_failure:
+          - ${var.alert_email}
+
+      # Job parameters are passed to every task as notebook widgets
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: max_discount
+          default: ${var.max_discount}
+        - name: pii_reader_group
+          default: ${var.pii_reader_group}
+        - name: anomaly_rate
+          default: ${var.anomaly_rate}
+        - name: alert_rate
+          default: ${var.alert_rate}
+
+      tasks:
+        # ---------------------------------------------------------------- setup
+        - task_key: setup
+          notebook_task:
+            notebook_path: ../notebooks/00_setup/setup.py
+
+        # --------------------------------------------------------------- bronze
+        - task_key: bronze
+          depends_on:
+            - task_key: setup
+          for_each_task:
+            inputs: '["customer", "orders", "lineitem", "part", "partsupp", "supplier", "nation", "region"]'
+            concurrency: 8
+            task:
+              task_key: bronze_copy
+              max_retries: 1
+              min_retry_interval_millis: 60000
+              notebook_task:
+                notebook_path: ../notebooks/01_bronze/brz_copy.py
+                base_parameters:
+                  source_table: "{{input}}"
+
+        # --------------------------------------------------------------- silver
+        - task_key: stg_geography
+          depends_on: [{ task_key: bronze }]
+          notebook_task: { notebook_path: ../notebooks/02_silver/stg_geography.py }
+        - task_key: stg_customer
+          depends_on: [{ task_key: bronze }]
+          notebook_task: { notebook_path: ../notebooks/02_silver/stg_customer.py }
+        - task_key: stg_supplier
+          depends_on: [{ task_key: bronze }]
+          notebook_task: { notebook_path: ../notebooks/02_silver/stg_supplier.py }
+        - task_key: stg_orders
+          depends_on: [{ task_key: bronze }]
+          notebook_task: { notebook_path: ../notebooks/02_silver/stg_orders.py }
+        - task_key: stg_part
+          depends_on: [{ task_key: bronze }]
+          notebook_task: { notebook_path: ../notebooks/02_silver/stg_part.py }
+        - task_key: stg_partsupp
+          depends_on: [{ task_key: bronze }]
+          notebook_task: { notebook_path: ../notebooks/02_silver/stg_partsupp.py }
+        - task_key: stg_lineitem
+          depends_on: [{ task_key: bronze }]
+          notebook_task: { notebook_path: ../notebooks/02_silver/stg_lineitem.py }
+
+        - task_key: dq_silver
+          depends_on:
+            - task_key: stg_geography
+            - task_key: stg_customer
+            - task_key: stg_supplier
+            - task_key: stg_orders
+            - task_key: stg_part
+            - task_key: stg_partsupp
+            - task_key: stg_lineitem
+          notebook_task:
+            notebook_path: ../notebooks/05_quality/run_checks.py
+            base_parameters:
+              layer: silver
+              run_id: "{{job.run_id}}"
+
+        # ----------------------------------------------------------------- gold
+        - task_key: dim_customer
+          depends_on: [{ task_key: dq_silver }]
+          notebook_task: { notebook_path: ../notebooks/03_gold/dim_customer.py }
+        - task_key: dim_supplier
+          depends_on: [{ task_key: dq_silver }]
+          notebook_task: { notebook_path: ../notebooks/03_gold/dim_supplier.py }
+        - task_key: dim_part
+          depends_on: [{ task_key: dq_silver }]
+          notebook_task: { notebook_path: ../notebooks/03_gold/dim_part.py }
+        - task_key: dim_date
+          depends_on: [{ task_key: dq_silver }]
+          notebook_task: { notebook_path: ../notebooks/03_gold/dim_date.py }
+        - task_key: fct_order_lines
+          depends_on: [{ task_key: dq_silver }]
+          notebook_task: { notebook_path: ../notebooks/03_gold/fct_order_lines.py }
+
+        - task_key: dq_gold
+          depends_on:
+            - task_key: dim_customer
+            - task_key: dim_supplier
+            - task_key: dim_part
+            - task_key: dim_date
+            - task_key: fct_order_lines
+          notebook_task:
+            notebook_path: ../notebooks/05_quality/run_checks.py
+            base_parameters:
+              layer: gold
+              run_id: "{{job.run_id}}"
+
+        # ------------------------------------------------------------- semantic
+        - task_key: mv_sales_fulfilment
+          depends_on: [{ task_key: dq_gold }]
+          notebook_task: { notebook_path: ../notebooks/04_semantic/mv_sales_fulfilment.py }
+
+        - task_key: validation_set
+          depends_on: [{ task_key: mv_sales_fulfilment }]
+          notebook_task: { notebook_path: ../notebooks/05_quality/validation_set.py }
+
+        # ------------------------------------------------------------------- ml
+        # Transaction anomaly detection on order lines (see README, "ML layer")
+        - task_key: ml_features
+          depends_on: [{ task_key: dq_gold }]
+          notebook_task:
+            notebook_path: ../notebooks/06_ml/ml_features.py
+            base_parameters:
+              eval_sample_size: "300000"
+              seed: "42"
+
+        - task_key: ml_train
+          depends_on: [{ task_key: ml_features }]
+          notebook_task:
+            notebook_path: ../notebooks/06_ml/ml_train.py
+            base_parameters:
+              train_sample_size: "200000"
+              min_average_precision: "0.5"
+              seed: "42"
+              run_id: "{{job.run_id}}"
+
+        - task_key: ml_score
+          depends_on: [{ task_key: ml_train }]
+          notebook_task: { notebook_path: ../notebooks/06_ml/ml_score.py }
+
+        - task_key: dq_ml
+          depends_on: [{ task_key: ml_score }]
+          notebook_task:
+            notebook_path: ../notebooks/05_quality/run_checks.py
+            base_parameters:
+              layer: ml
+              run_id: "{{job.run_id}}"

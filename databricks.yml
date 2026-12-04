@@ -1,0 +1,75 @@
+# Databricks Asset Bundle: deploys the notebooks, the shared package and the
+# scheduled job to a workspace. One target per environment, each with its own
+# Unity Catalog catalog.
+#
+#   databricks bundle validate            # dev is the default target
+#   databricks bundle deploy
+#   databricks bundle run tpch_medallion
+#
+# The workspace host and credentials come from your Databricks CLI profile or from
+# DATABRICKS_HOST / DATABRICKS_CLIENT_ID / DATABRICKS_CLIENT_SECRET, never from this file.
+
+bundle:
+  name: tpch_medallion
+
+include:
+  - resources/*.yml
+
+# Everything tracked by git is uploaded except what the job does not need
+sync:
+  exclude:
+    - tests/**
+    - docs/**
+    - setup/**
+    - .github/**
+
+variables:
+  catalog:
+    description: Unity Catalog catalog the pipeline writes to.
+  max_discount:
+    description: Order lines with a discount above this rate are quarantined.
+    default: "0.10"
+  pii_reader_group:
+    description: Account group that sees unmasked PII in Silver.
+    default: data_engineers
+  anomaly_rate:
+    description: Share of the ML evaluation sample turned into injected anomalies.
+    default: "0.01"
+  alert_rate:
+    description: Share of normal order lines the anomaly model may flag (review budget).
+    default: "0.005"
+  schedule_pause_status:
+    description: UNPAUSED only in prod, so dev and CI never run on a schedule.
+    default: PAUSED
+  alert_email:
+    description: Who is emailed when a run fails.
+    default: ${workspace.current_user.userName}
+  service_principal_id:
+    description: Application ID of the service principal that runs the prod job.
+    default: ""
+
+targets:
+  dev:
+    default: true
+    # Development mode prefixes resource names with "[dev <user>]" and pauses schedules
+    mode: development
+    variables:
+      catalog: tpch_dev
+
+  ci:
+    # Used by GitHub Actions on every pull request, with the CI service principal
+    mode: development
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: tpch_ci
+
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: tpch_prod
+      schedule_pause_status: UNPAUSED
+    run_as:
+      service_principal_name: ${var.service_principal_id}
